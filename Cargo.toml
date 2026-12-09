@@ -1,0 +1,16 @@
+[package]
+name = "temperaturken"
+version = "0.1.0"
+edition = "2021"
+description = "Компактный монитор температур в стиле плиток"
+
+[dependencies]
+eframe = "0.29"
+serde = { version = "1", features = ["derive"] }
+wmi = "0.14"
+nvml-wrapper = "0.10"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
