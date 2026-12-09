@@ -5,6 +5,8 @@ mod collector;
 mod elevation;
 mod icons;
 mod installer;
+mod measurements;
+mod measurements_view;
 mod model;
 mod sensors;
 mod theme;

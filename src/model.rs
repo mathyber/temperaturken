@@ -1,5 +1,7 @@
+use serde::{Deserialize, Serialize};
+
 /// Тип железки — от него зависит иконка и порядок плиток.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 pub enum DeviceKind {
     Cpu,
     Gpu,
@@ -41,13 +43,24 @@ pub struct RawDevice {
     pub readings: Vec<Reading>,
 }
 
-/// Датчик с накопленными мин/макс за время работы программы.
+/// Датчик: текущее значение, мин/макс за время работы программы
+/// и статистика за последнее окно (до 2 минут) — из неё делаются замеры.
 #[derive(Clone, Debug)]
 pub struct Sensor {
     pub name: String,
     pub value: f32,
     pub min: f32,
     pub max: f32,
+    pub recent: WindowStats,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WindowStats {
+    pub avg: f32,
+    pub min: f32,
+    pub max: f32,
+    /// Сколько секунд (опросов) попало в окно.
+    pub samples: usize,
 }
 
 #[derive(Clone, Debug)]

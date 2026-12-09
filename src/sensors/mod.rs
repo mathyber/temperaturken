@@ -93,8 +93,11 @@ fn demo(poll: &mut Poll) {
     use crate::model::Reading;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f32();
-    let wave = |base: f32, amp: f32, phase: f32| base + amp * (t * 0.3 + phase).sin();
+    // Остаток от деления — иначе f32 на величинах ~1.8e9 теряет точность и "волна" стоит на месте.
+    let t = (SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() % 10_000.0) as f32;
+    // TEMPERATURKEN_DEMO=2 — "после чистки": всё на 6° холоднее (для проверки сравнения замеров).
+    let shift = if std::env::var("TEMPERATURKEN_DEMO").as_deref() == Ok("2") { -6.0 } else { 0.0 };
+    let wave = |base: f32, amp: f32, phase: f32| base + shift + amp * (t * 0.3 + phase).sin();
     let dev = |id: &str, name: &str, kind, readings: Vec<(&str, f32)>| RawDevice {
         id: format!("demo:{id}"),
         name: name.into(),

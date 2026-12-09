@@ -1,15 +1,16 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use eframe::egui;
 
-use crate::model::{Device, Sensor, Snapshot};
+use crate::model::{Device, Sensor, Snapshot, WindowStats};
 use crate::sensors::Providers;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(1000);
-const HISTORY_LEN: usize = 120;
+/// Окно истории в опросах (= секундах): для графика и для замеров.
+pub const HISTORY_LEN: usize = 120;
 
 /// Фоновый поток: опрашивает датчики и кладёт свежий снимок в `shared`.
 /// WMI/COM живёт только в этом потоке.
@@ -23,7 +24,10 @@ pub fn spawn(shared: Arc<Mutex<Snapshot>>, ctx: egui::Context) {
 #[derive(Default)]
 struct Stats {
     minmax: HashMap<String, (f32, f32)>,
+    /// История самой горячей точки устройства — для графика.
     history: HashMap<String, Vec<f32>>,
+    /// Последние значения каждого датчика — для средних в замерах.
+    sensor_history: HashMap<String, VecDeque<f32>>,
 }
 
 fn run(shared: Arc<Mutex<Snapshot>>, ctx: egui::Context) {
@@ -44,10 +48,23 @@ fn run(shared: Arc<Mutex<Snapshot>>, ctx: egui::Context) {
                     .into_iter()
                     .map(|r| {
                         let key = format!("{}|{}", raw.id, r.name);
+
+                        let window = stats.sensor_history.entry(key.clone()).or_default();
+                        window.push_back(r.value);
+                        if window.len() > HISTORY_LEN {
+                            window.pop_front();
+                        }
+                        let recent = WindowStats {
+                            avg: window.iter().sum::<f32>() / window.len() as f32,
+                            min: window.iter().copied().fold(f32::MAX, f32::min),
+                            max: window.iter().copied().fold(f32::MIN, f32::max),
+                            samples: window.len(),
+                        };
+
                         let mm = stats.minmax.entry(key).or_insert((r.value, r.value));
                         mm.0 = mm.0.min(r.value);
                         mm.1 = mm.1.max(r.value);
-                        Sensor { name: r.name, value: r.value, min: mm.0, max: mm.1 }
+                        Sensor { name: r.name, value: r.value, min: mm.0, max: mm.1, recent }
                     })
                     .collect();
 

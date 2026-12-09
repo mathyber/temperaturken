@@ -15,6 +15,10 @@ pub const TEXT: Color32 = Color32::WHITE;
 pub const TEXT_DIM: Color32 = Color32::from_rgb(0xc4, 0xc5, 0xd8);
 pub const MUTED: Color32 = Color32::from_rgb(0x86, 0x86, 0x96);
 pub const WARN: Color32 = Color32::from_rgb(0xff, 0xb3, 0x47);
+/// Стало холоднее / теплее (сравнение замеров).
+pub const GOOD: Color32 = Color32::from_rgb(0x3d, 0xdc, 0x97);
+pub const BAD: Color32 = Color32::from_rgb(0xff, 0x6b, 0x5b);
+pub const ACCENT: Color32 = Color32::from_rgb(0x6c, 0x8c, 0xff);
 pub const CLOSE_HOVER: Color32 = Color32::from_rgb(0xc4, 0x2b, 0x1c);
 pub const CLOSE_ACTIVE: Color32 = Color32::from_rgb(0x94, 0x23, 0x18);
 

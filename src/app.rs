@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, pos2, vec2, viewport::ResizeDirection, Align, Align2, Button, Color32, CursorIcon,
@@ -8,6 +9,8 @@ use eframe::egui::{
 };
 
 use crate::installer::{self, Installer};
+use crate::measurements::{self, Measurement, Store};
+use crate::measurements_view::{self, MeasurementsUi};
 use crate::model::{Device, Snapshot};
 use crate::theme::*;
 use crate::{collector, elevation, icons};
@@ -20,12 +23,38 @@ const HEADER_H: f32 = 136.0;
 /// Ширина зоны у края окна, за которую можно тянуть размер.
 const RESIZE_EDGE: f32 = 6.0;
 
+#[derive(Clone, Copy, PartialEq)]
+enum View {
+    Sensors,
+    Measurements,
+}
+
+/// Что нажали в строке состояния — выполняется после отрисовки шапки.
+#[derive(Default)]
+struct BarActions {
+    save_measurement: bool,
+    toggle_measurements: bool,
+}
+
+/// Короткое сообщение в строке состояния (например, «Замер сохранён»).
+struct Toast {
+    text: String,
+    color: Color32,
+    shown_at: Instant,
+}
+
+const TOAST_TIME: Duration = Duration::from_secs(5);
+
 pub struct TempApp {
     shared: Arc<Mutex<Snapshot>>,
     installer: Installer,
     /// Естественная (без растяжения) высота каждой плитки с прошлого кадра — по ней
     /// выравниваем плитки одной строки под самую высокую.
     tile_heights: HashMap<String, f32>,
+    view: View,
+    store: Store,
+    measurements_ui: MeasurementsUi,
+    toast: Option<Toast>,
 }
 
 impl TempApp {
@@ -37,7 +66,44 @@ impl TempApp {
 
         let shared = Arc::new(Mutex::new(Snapshot::default()));
         collector::spawn(shared.clone(), cc.egui_ctx.clone());
-        Self { shared, installer: Installer::default(), tile_heights: HashMap::new() }
+        Self {
+            shared,
+            installer: Installer::default(),
+            tile_heights: HashMap::new(),
+            view: View::Sensors,
+            store: Store::load(),
+            measurements_ui: MeasurementsUi::default(),
+            toast: None,
+        }
+    }
+
+    fn save_measurement(&mut self, snap: &Snapshot) {
+        if snap.devices.is_empty() {
+            self.show_toast("Нечего сохранять — датчики ещё не найдены".into(), WARN);
+            return;
+        }
+        let m = Measurement::from_snapshot(snap, Measurement::default_name());
+        let (name, id, window) = (m.name.clone(), m.id, m.window_secs);
+        self.store.add(m);
+
+        if let Some(err) = &self.store.error {
+            self.show_toast(format!("Замер не сохранён: {err}"), BAD);
+            return;
+        }
+        // Удобный сценарий по умолчанию: только что сохранённое — «Было», текущие показания — «Стало».
+        if self.measurements_ui.before.is_none() {
+            self.measurements_ui.before = Some(id);
+        }
+        let window_text = measurements::window_text(window);
+        if (window as usize) < collector::HISTORY_LEN {
+            self.show_toast(format!("Сохранено «{name}», но среднее лишь за {window_text} — точнее через 2 мин"), WARN);
+        } else {
+            self.show_toast(format!("Сохранено «{name}» · среднее за {window_text}"), GOOD);
+        }
+    }
+
+    fn show_toast(&mut self, text: String, color: Color32) {
+        self.toast = Some(Toast { text, color, shown_at: Instant::now() });
     }
 }
 
@@ -76,22 +142,45 @@ impl eframe::App for TempApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let snap = self.shared.lock().unwrap().clone();
 
-        egui::TopBottomPanel::top("header")
+        if self.toast.as_ref().is_some_and(|t| t.shown_at.elapsed() > TOAST_TIME) {
+            self.toast = None;
+        }
+        if self.toast.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+
+        let toast = self.toast.as_ref().map(|t| (t.text.as_str(), t.color));
+        let actions = egui::TopBottomPanel::top("header")
             .exact_height(HEADER_H)
             .frame(Frame::none().fill(BG).inner_margin(Margin { left: SIDE, right: 12.0, top: 0.0, bottom: 0.0 }))
             .show_separator_line(false)
-            .show(ctx, |ui| header(ui, &snap, &self.installer));
+            .show(ctx, |ui| header(ui, &snap, &self.installer, self.view, self.store.items.len(), toast))
+            .inner;
+
+        if actions.save_measurement {
+            self.save_measurement(&snap);
+        }
+        if actions.toggle_measurements {
+            self.view = if self.view == View::Measurements { View::Sensors } else { View::Measurements };
+        }
 
         egui::CentralPanel::default()
             .frame(Frame::none().fill(BG).inner_margin(Margin { left: SIDE - 1.0, right: 8.0, top: 8.0, bottom: 16.0 }))
-            .show(ctx, |ui| {
-                let heights = &mut self.tile_heights;
-                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    // Отступы: рамки крайних плиток не обрезаются, справа — зазор до полосы прокрутки.
+            .show(ctx, |ui| match self.view {
+                View::Sensors => {
+                    let heights = &mut self.tile_heights;
+                    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                        // Отступы: рамки крайних плиток не обрезаются, справа — зазор до полосы прокрутки.
+                        Frame::none()
+                            .inner_margin(Margin { left: 1.0, right: 10.0, top: 1.0, bottom: 1.0 })
+                            .show(ui, |ui| body(ui, &snap, heights));
+                    });
+                }
+                View::Measurements => {
                     Frame::none()
-                        .inner_margin(Margin { left: 1.0, right: 10.0, top: 1.0, bottom: 1.0 })
-                        .show(ui, |ui| body(ui, &snap, heights));
-                });
+                        .inner_margin(Margin { left: 1.0, right: 0.0, top: 1.0, bottom: 0.0 })
+                        .show(ui, |ui| measurements_view::show(ui, &snap, &mut self.store, &mut self.measurements_ui));
+                }
             });
 
         window_outline(ctx);
@@ -101,7 +190,14 @@ impl eframe::App for TempApp {
 
 // ───────────────────────────── Шапка ─────────────────────────────
 
-fn header(ui: &mut Ui, snap: &Snapshot, installer: &Installer) {
+fn header(
+    ui: &mut Ui,
+    snap: &Snapshot,
+    installer: &Installer,
+    view: View,
+    saved_count: usize,
+    toast: Option<(&str, Color32)>,
+) -> BarActions {
     let rect = ui.max_rect();
 
     // Перетаскивание окна за шапку (регистрируется первым — кнопки поверх получат клики сами).
@@ -115,25 +211,31 @@ fn header(ui: &mut Ui, snap: &Snapshot, installer: &Installer) {
 
     // Отступ сверху до цифр такой же, как слева (SIDE).
     let painter = ui.painter();
-    max_temperature(painter, pos2(rect.left(), rect.top() + SIDE), snap);
-    painter.text(
-        pos2(rect.center().x, rect.top() + 26.0),
-        Align2::CENTER_CENTER,
-        "TEMPERATURKEN",
-        semibold(20.0),
+    let label_bottom = max_temperature(painter, pos2(rect.left(), rect.top() + SIDE), snap);
+    // Верх заглавных букв заголовка — на той же линии, что и верх цифр.
+    let title = painter.layout_no_wrap("TEMPERATURKEN".into(), semibold(TITLE_SIZE), TEXT);
+    let title_baseline = rect.top() + SIDE + TITLE_SIZE * CAP_HEIGHT;
+    painter.galley(
+        pos2(rect.center().x - title.size().x / 2.0, title_baseline - baseline_of(&title)),
+        title,
         TEXT,
     );
 
     window_buttons(ui);
 
-    // Строка состояния — по вертикали по центру блока с цифрой.
-    let bar = Rect::from_min_max(pos2(rect.left() + 196.0, rect.top() + 54.0), pos2(rect.right() - 16.0, rect.top() + 94.0));
-    status_bar(ui, bar, snap, installer);
+    // Строка состояния — нижним краем на одной линии с подписью «максимальная температура».
+    let bar_bottom = label_bottom + LABEL_BOTTOM_TRIM;
+    let bar = Rect::from_min_max(
+        pos2(rect.left() + 196.0, bar_bottom - STATUS_BAR_H),
+        pos2(rect.right() - 16.0, bar_bottom),
+    );
+    status_bar(ui, bar, snap, installer, view, saved_count, toast)
 }
 
 /// Крупная максимальная температура. `origin` — где начинаются сами цифры (верх и левый край
 /// их начертания), чтобы отступы от краёв окна были ровно такими, как заданы.
-fn max_temperature(p: &Painter, origin: Pos2, snap: &Snapshot) {
+/// Возвращает нижний край подписи «максимальная температура».
+fn max_temperature(p: &Painter, origin: Pos2, snap: &Snapshot) -> f32 {
     let hot = snap.devices.iter().filter_map(Device::hottest).reduce(f32::max);
     let (text, color) = match hot {
         Some(t) => (format!("{t:.0}"), temp_color(t)),
@@ -154,15 +256,24 @@ fn max_temperature(p: &Painter, origin: Pos2, snap: &Snapshot) {
     }
     p.galley(unit_pos, unit, color);
 
+    let mut bottom = baseline;
     for (i, line) in ["максимальная", "температура"].iter().enumerate() {
-        p.text(pos2(origin.x, baseline + 12.0 + i as f32 * 16.0), Align2::LEFT_TOP, *line, semibold(13.0), MUTED);
+        let r = p.text(pos2(origin.x, baseline + 12.0 + i as f32 * 16.0), Align2::LEFT_TOP, *line, semibold(13.0), MUTED);
+        bottom = r.bottom();
     }
+    bottom
 }
 
 const BIG_NUMBER: f32 = 64.0;
 /// Высота цифр и левый отступ первой цифры в долях размера шрифта (встроенный шрифт egui).
 const DIGIT_HEIGHT: f32 = 0.735;
 const DIGIT_SIDE_BEARING: f32 = 0.06;
+const TITLE_SIZE: f32 = 20.0;
+const STATUS_BAR_H: f32 = 40.0;
+/// Поправка от нижнего края строки текста до нижнего края самих букв подписи.
+const LABEL_BOTTOM_TRIM: f32 = -1.0;
+/// Высота заглавных букв в долях размера шрифта.
+const CAP_HEIGHT: f32 = 0.75;
 const BOLD_OFFSETS: [(f32, f32); 5] = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (1.0, -0.7), (1.0, 0.7)];
 
 /// Положение линии шрифта первой строки относительно верха galley.
@@ -240,16 +351,43 @@ fn toggle_maximized(ctx: &egui::Context) {
 }
 
 /// Длинная плашка под заголовком: состояние, предупреждения и действия.
-fn status_bar(ui: &mut Ui, rect: Rect, snap: &Snapshot, installer: &Installer) {
+fn status_bar(
+    ui: &mut Ui,
+    rect: Rect,
+    snap: &Snapshot,
+    installer: &Installer,
+    view: View,
+    saved_count: usize,
+    toast: Option<(&str, Color32)>,
+) -> BarActions {
     ui.painter().rect(rect, CARD_ROUNDING - 2.0, CARD, Stroke::new(1.0_f32, CARD_BORDER));
     let inner = rect.shrink2(vec2(14.0, 6.0));
+    let mut actions = BarActions::default();
 
     ui.allocate_new_ui(UiBuilder::new().max_rect(inner).layout(Layout::right_to_left(Align::Center)), |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
 
-        // Справа — кнопки действий, слева — текст (обрезается, если не влезает).
+        // Справа — постоянные кнопки замеров, затем кнопки по ситуации, слева — текст.
+        let measurements_label = match (view, saved_count) {
+            (View::Measurements, _) => "К датчикам".to_string(),
+            (_, 0) => "Замеры".to_string(),
+            (_, n) => format!("Замеры ({n})"),
+        };
+        if action(ui, &measurements_label) {
+            actions.toggle_measurements = true;
+        }
+        if ui
+            .add_enabled(snap.ready && !snap.devices.is_empty(), action_button("Сохранить замер"))
+            .on_hover_text("Запомнить среднее, минимум и максимум каждого датчика за последние 2 минуты")
+            .clicked()
+        {
+            actions.save_measurement = true;
+        }
+
         let message: (String, Color32);
-        if !snap.ready {
+        if let Some((text, color)) = toast {
+            message = (text.to_string(), color);
+        } else if !snap.ready {
             message = ("Читаю датчики…".into(), MUTED);
         } else if !snap.elevated {
             if action(ui, "Перезапустить от администратора") && elevation::relaunch_elevated() {
@@ -291,12 +429,16 @@ fn status_bar(ui: &mut Ui, rect: Rect, snap: &Snapshot, installer: &Installer) {
             }
         });
     });
+    actions
 }
 
 /// Обычная кнопка; цвета состояний задаются в `visuals()`.
 fn action(ui: &mut Ui, text: &str) -> bool {
-    ui.add(Button::new(RichText::new(text).font(semibold(13.0)).color(TEXT)).min_size(vec2(0.0, 26.0)))
-        .clicked()
+    ui.add(action_button(text)).clicked()
+}
+
+fn action_button(text: &str) -> Button<'static> {
+    Button::new(RichText::new(text).font(semibold(13.0)).color(TEXT)).min_size(vec2(0.0, 26.0))
 }
 
 // ───────────────────────────── Плитки ─────────────────────────────
