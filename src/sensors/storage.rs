@@ -29,7 +29,6 @@ pub struct Storage {
     failed: bool,
     tick: u32,
     cached: Vec<RawDevice>,
-    denied: bool,
 }
 
 impl Storage {
@@ -42,10 +41,8 @@ impl Storage {
         }
         self.tick = (self.tick + 1) % POLL_EVERY;
 
-        if self.denied {
-            out.need_admin = true;
-            out.notes.push("Температура дисков доступна только с правами администратора".into());
-        }
+        // Отказ в доступе (без прав администратора) отдельно не показываем:
+        // общее предупреждение о правах выводит интерфейс.
         if !self.cached.is_empty() {
             out.devices.extend(self.cached.iter().cloned());
             out.sources.push("Storage");
@@ -73,13 +70,9 @@ impl Storage {
         let counters = match conn.raw_query::<Reliability>(
             "SELECT DeviceId, Temperature FROM MSFT_StorageReliabilityCounter",
         ) {
-            Ok(c) => {
-                self.denied = false;
-                c
-            }
+            Ok(c) => c,
             Err(_) => {
-                // Без админа WMI отвечает "Access denied".
-                self.denied = true;
+                // Без прав администратора WMI отвечает "Access denied".
                 self.cached.clear();
                 return;
             }

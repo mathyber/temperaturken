@@ -5,7 +5,7 @@ use eframe::egui::{pos2, vec2, Color32, Painter, Pos2, Rect, Stroke};
 use crate::model::DeviceKind;
 
 pub fn draw(p: &Painter, rect: Rect, kind: DeviceKind, color: Color32) {
-    p.rect_filled(rect, 12.0, color.gamma_multiply(0.14));
+    p.rect_filled(rect, 2.0, color.gamma_multiply(0.16));
     let r = rect.shrink(rect.width() * 0.2);
     let s = Stroke::new(1.8_f32, color);
 

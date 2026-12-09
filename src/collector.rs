@@ -29,6 +29,7 @@ struct Stats {
 fn run(shared: Arc<Mutex<Snapshot>>, ctx: egui::Context) {
     let mut providers = Providers::new();
     let mut stats = Stats::default();
+    let elevated = crate::elevation::is_elevated();
 
     loop {
         let poll = providers.poll();
@@ -74,8 +75,8 @@ fn run(shared: Arc<Mutex<Snapshot>>, ctx: egui::Context) {
             devices,
             sources: poll.sources,
             notes: poll.notes,
-            lhm_active: poll.lhm_active,
-            need_admin: poll.need_admin,
+            elevated,
+            pawnio_missing: poll.pawnio_missing,
         };
         ctx.request_repaint();
 

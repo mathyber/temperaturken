@@ -1,13 +1,26 @@
-use eframe::egui::Color32;
+use eframe::egui::{Color32, FontId};
 
-pub const BG: Color32 = Color32::from_rgb(0x0f, 0x11, 0x15);
-pub const TILE: Color32 = Color32::from_rgb(0x18, 0x1b, 0x22);
-pub const TILE_BORDER: Color32 = Color32::from_rgb(0x26, 0x2a, 0x33);
-pub const TRACK: Color32 = Color32::from_rgb(0x24, 0x28, 0x31);
-pub const TEXT: Color32 = Color32::from_rgb(0xe8, 0xea, 0xee);
-pub const TEXT_DIM: Color32 = Color32::from_rgb(0xb4, 0xb9, 0xc4);
-pub const MUTED: Color32 = Color32::from_rgb(0x74, 0x7b, 0x89);
-pub const ACCENT: Color32 = Color32::from_rgb(0x5b, 0x9c, 0xff);
+pub const BG: Color32 = Color32::from_rgb(0x00, 0x01, 0x2b);
+/// Чуть светлее фона — подложка графиков и полос.
+pub const BG_RAISED: Color32 = Color32::from_rgb(0x08, 0x09, 0x3c);
+pub const BORDER: Color32 = Color32::from_rgb(0x7f, 0x7f, 0x7f);
+pub const TRACK: Color32 = Color32::from_rgb(0x1a, 0x1b, 0x4f);
+pub const TEXT: Color32 = Color32::WHITE;
+pub const TEXT_DIM: Color32 = Color32::from_rgb(0xc4, 0xc5, 0xd8);
+pub const MUTED: Color32 = Color32::from_rgb(0x86, 0x86, 0x96);
+pub const WARN: Color32 = Color32::from_rgb(0xff, 0xb3, 0x47);
+pub const CLOSE_HOVER: Color32 = Color32::from_rgb(0xc4, 0x2b, 0x1c);
+
+pub const BORDER_W: f32 = 4.0;
+
+/// Акцентный текст (заголовки, цифры). Отдельного жирного начертания во встроенном шрифте нет.
+pub fn semibold(size: f32) -> FontId {
+    FontId::proportional(size)
+}
+
+pub fn regular(size: f32) -> FontId {
+    FontId::proportional(size)
+}
 
 /// Опорные точки шкалы: холодно -> горячо.
 const STOPS: [(f32, [u8; 3]); 5] = [
@@ -15,7 +28,7 @@ const STOPS: [(f32, [u8; 3]); 5] = [
     (45.0, [0x3d, 0xdc, 0x97]),
     (65.0, [0xf5, 0xd5, 0x47]),
     (80.0, [0xff, 0x9f, 0x43]),
-    (92.0, [0xff, 0x4d, 0x4d]),
+    (92.0, [0xf0, 0x1e, 0x32]),
 ];
 
 pub fn temp_color(t: f32) -> Color32 {

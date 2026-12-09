@@ -10,17 +10,24 @@
 cargo run --release
 ```
 
+При запуске программа запрашивает права администратора через UAC: без них температуры процессора и дисков
+недоступны. Если отказаться, она работает в ограниченном режиме. `--no-elevate` отключает этот запрос.
+
 ## Откуда берутся данные
 
 | Источник | Что даёт | Требования |
 |---|---|---|
-| LibreHardwareMonitor / OpenHardwareMonitor (WMI) | ядра CPU, чипсет, VRM, GPU, диски, память | запущенный LHM (от администратора) |
+| PawnIO (собственный код: MSR у Intel, SMN у AMD Zen) | корпус и ядра CPU; Tctl и CCD у AMD | драйвер [PawnIO](https://pawnio.eu), права администратора |
 | NVML | видеокарты NVIDIA | драйвер NVIDIA |
-| ACPI thermal zones | температура из BIOS | — |
-| Storage reliability counters | температура дисков | права администратора |
+| Storage reliability counters (WMI) | температура дисков | права администратора |
+| ACPI thermal zones | температура из BIOS (только если нет данных CPU) | — |
 
-Если LibreHardwareMonitor запущен, данные берутся только из него, а остальные источники не опрашиваются.
-Без LHM Windows не даёт прочитать температуру ядер CPU: для этого нужен драйвер ядра.
+Windows не даёт читать температуру процессора без драйвера ядра. Свой драйвер без подписи Microsoft не загрузится,
+поэтому используется [PawnIO](https://pawnio.eu): подписанный драйвер, в котором выполняются маленькие подписанные модули.
+Модули `IntelMSR` и `AMDFamily17` встроены в exe (см. `assets/pawnio/`). Официальный установщик драйвера
+`PawnIO_setup.exe` (подписан namazso) тоже встроен: кнопка «Установить драйвер» распаковывает его во временную
+папку и запускает с `-install`, как это делает LibreHardwareMonitor. После установки датчики CPU появляются без перезапуска.
+Логика чтения регистров повторяет LibreHardwareMonitor.
 
 ## Демо-режим
 
@@ -36,7 +43,8 @@ powershell -ExecutionPolicy Bypass -File tools/make_icon.ps1
 
 ## Структура
 
-- `src/sensors/` — провайдеры (`lhm`, `nvidia`, `acpi`, `storage`)
+- `src/sensors/` — провайдеры: `cpu` (поверх `pawnio`), `nvidia`, `storage`, `acpi`
+- `src/elevation.rs` — права администратора и UAC
 - `src/collector.rs` — фоновый поток опроса, мин/макс и история
 - `src/app.rs` — UI плиток
 - `src/icons.rs` — векторные иконки устройств (рисуются кодом, без файлов)

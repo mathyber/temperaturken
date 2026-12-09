@@ -1,32 +1,32 @@
 //! Источники температур (Windows):
-//! 1. LibreHardwareMonitor / OpenHardwareMonitor через WMI — самый полный (ядра CPU, SuperIO, диски, GPU).
+//! 1. Процессор — собственный код поверх драйвера PawnIO (MSR / SMN), нужны права администратора.
 //! 2. NVML — видеокарты NVIDIA.
-//! 3. ACPI thermal zones — то, что отдаёт BIOS, доступно без прав администратора.
-//! 4. Storage reliability counters — температура дисков (нужны права администратора).
-//!
-//! Если LHM запущен, берём всё из него, остальное только дублировало бы данные.
+//! 3. Storage reliability counters — диски (нужны права администратора).
+//! 4. ACPI thermal zones — запасной вариант, если температуры CPU недоступны.
 
 mod acpi;
-mod lhm;
+mod cpu;
 mod nvidia;
+mod pawnio;
 mod storage;
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use wmi::COMLibrary;
 
-use crate::model::RawDevice;
+use crate::model::{DeviceKind, RawDevice};
 
 #[derive(Default)]
 pub struct Poll {
     pub devices: Vec<RawDevice>,
     pub sources: Vec<&'static str>,
     pub notes: Vec<String>,
-    pub lhm_active: bool,
-    pub need_admin: bool,
+    pub pawnio_missing: bool,
 }
 
 pub struct Providers {
     com: Option<COMLibrary>,
-    lhm: lhm::Lhm,
+    cpu: cpu::Cpu,
     nvidia: nvidia::Nvidia,
     acpi: acpi::Acpi,
     storage: storage::Storage,
@@ -34,10 +34,9 @@ pub struct Providers {
 
 impl Providers {
     pub fn new() -> Self {
-        let com = COMLibrary::new().ok();
         Self {
-            com,
-            lhm: lhm::Lhm::default(),
+            com: COMLibrary::new().ok(),
+            cpu: cpu::Cpu::new(),
             nvidia: nvidia::Nvidia::new(),
             acpi: acpi::Acpi::default(),
             storage: storage::Storage::default(),
@@ -50,27 +49,48 @@ impl Providers {
             demo(&mut poll);
         }
 
-        let Some(com) = self.com else {
-            poll.notes.push("Не удалось инициализировать COM — WMI-датчики недоступны".into());
-            self.nvidia.poll(&mut poll);
-            return poll;
-        };
-
-        if self.lhm.poll(com, &mut poll) {
-            poll.lhm_active = true;
-            return poll;
+        if RESCAN.swap(false, Ordering::Relaxed) {
+            self.cpu.retry_now();
+        }
+        self.cpu.poll(&mut poll);
+        match self.cpu.status() {
+            cpu::Status::Active | cpu::Status::NeedAdmin => {}
+            cpu::Status::DriverMissing => poll.pawnio_missing = true,
+            cpu::Status::Unsupported(why) => poll.notes.push(format!("Температура CPU: {why}")),
+            cpu::Status::Failed(why) => poll.notes.push(format!("Температура CPU недоступна: {why}")),
         }
 
         self.nvidia.poll(&mut poll);
-        self.acpi.poll(com, &mut poll);
-        self.storage.poll(com, &mut poll);
+
+        match self.com {
+            Some(com) => {
+                self.storage.poll(com, &mut poll);
+                // ACPI-зона — грубая замена датчику CPU, показываем её, только если его нет.
+                if !poll.devices.iter().any(|d| d.kind == DeviceKind::Cpu) {
+                    self.acpi.poll(com, &mut poll);
+                }
+            }
+            None => poll.notes.push("Не удалось инициализировать COM — WMI-датчики недоступны".into()),
+        }
         poll
     }
 }
 
+static RESCAN: AtomicBool = AtomicBool::new(false);
+
+/// Попросить провайдеров заново поискать драйверы на следующем опросе (например, после установки PawnIO).
+pub fn request_rescan() {
+    RESCAN.store(true, Ordering::Relaxed);
+}
+
+/// UTF-16 строка с завершающим нулём для Win32 API.
+pub(crate) fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
 /// Фейковые устройства для проверки вёрстки: `TEMPERATURKEN_DEMO=1`.
 fn demo(poll: &mut Poll) {
-    use crate::model::{DeviceKind, Reading};
+    use crate::model::Reading;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f32();

@@ -72,6 +72,6 @@ pub struct Snapshot {
     pub devices: Vec<Device>,
     pub sources: Vec<&'static str>,
     pub notes: Vec<String>,
-    pub lhm_active: bool,
-    pub need_admin: bool,
+    pub elevated: bool,
+    pub pawnio_missing: bool,
 }
