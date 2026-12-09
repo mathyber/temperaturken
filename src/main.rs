@@ -12,7 +12,11 @@ fn main() -> eframe::Result<()> {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Temperaturken")
             .with_inner_size([1040.0, 680.0])
-            .with_min_inner_size([380.0, 320.0]),
+            .with_min_inner_size([380.0, 320.0])
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+                    .expect("встроенная иконка повреждена"),
+            ),
         ..Default::default()
     };
 
