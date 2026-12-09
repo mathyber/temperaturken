@@ -393,6 +393,8 @@ fn device_card(ui: &mut Ui, index: usize, d: &DeviceComparison) {
             ui.set_width(ui.available_width());
 
             ui.horizontal(|ui| {
+                // Те же плотные зазоры, что в шапке плиток.
+                ui.spacing_mut().item_spacing.x = 6.0;
                 let (rect, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
                 let verdict = d.hottest_delta();
                 icons::draw(ui.painter(), rect, d.kind, verdict.map_or(MUTED, |v| delta_color(v)));

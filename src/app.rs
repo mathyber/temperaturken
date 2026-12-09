@@ -497,9 +497,11 @@ fn tile(ui: &mut Ui, d: &Device, width: f32, min_height: f32) -> f32 {
 
                 // Шапка: иконка, имя, крупная температура
                 ui.horizontal(|ui| {
+                    // Плотная шапка: небольшие зазоры между иконкой, именем и температурой.
+                    ui.spacing_mut().item_spacing.x = 6.0;
                     let (rect, _) = ui.allocate_exact_size(vec2(54.0, 54.0), Sense::hover());
                     icons::draw(ui.painter(), rect, d.kind, hot_color);
-                    ui.add_space(6.0);
+                    ui.add_space(4.0);
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(RichText::new(format!("{hot:.0}°")).font(semibold(36.0)).color(hot_color));
