@@ -1,0 +1,50 @@
+# Релиз по тегу: git tag v0.1.0 && git push origin v0.1.0
+# Собирает exe на чистой Windows-машине GitHub и прикладывает его к релизу вместе с SHA-256.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check that tag matches Cargo.toml version
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            Write-Error "Tag ${{ github.ref_name }} does not match Cargo.toml version $version"
+            exit 1
+          }
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "temperaturken-${{ github.ref_name }}.exe"
+          Copy-Item target/release/temperaturken.exe $name
+          $hash = (Get-FileHash $name -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name" | Out-File -Encoding ascii "$name.sha256"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            temperaturken-${{ github.ref_name }}.exe
+            temperaturken-${{ github.ref_name }}.exe.sha256
+          generate_release_notes: true
