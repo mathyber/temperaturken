@@ -62,7 +62,7 @@ pub fn show(ui: &mut Ui, snap: &Snapshot, store: &mut Store, st: &mut Measuremen
             ScrollArea::vertical().id_salt("measurements-compare").auto_shrink([false, false]).show(ui, |ui| {
                 // Справа — зазор до полосы прокрутки, как на экране датчиков.
                 Frame::none()
-                    .inner_margin(Margin { left: 0.0, right: 18.0, top: 1.0, bottom: 1.0 })
+                    .inner_margin(Margin { left: 0.0, right: crate::app::SIDE - crate::app::SCROLL_EDGE, top: 1.0, bottom: 1.0 })
                     .show(ui, |ui| comparison(ui, &live, store, st));
             });
         });

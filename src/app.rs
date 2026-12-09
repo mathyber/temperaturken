@@ -18,7 +18,9 @@ use crate::{collector, elevation, icons};
 const TILE_MIN_W: f32 = 300.0;
 const GAP: f32 = 24.0;
 const PAD: f32 = 18.0;
-const SIDE: f32 = 28.0;
+pub const SIDE: f32 = 28.0;
+/// Отступ полосы прокрутки от правого края окна.
+pub const SCROLL_EDGE: f32 = 8.0;
 const HEADER_H: f32 = 136.0;
 /// Ширина зоны у края окна, за которую можно тянуть размер.
 const RESIZE_EDGE: f32 = 6.0;
@@ -60,9 +62,21 @@ pub struct TempApp {
 impl TempApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         cc.egui_ctx.set_visuals(visuals());
-        // Обычная полоса прокрутки, видна всегда, когда есть что прокручивать
-        // (по умолчанию в egui она "плавающая" и появляется только при наведении).
-        cc.egui_ctx.style_mut(|s| s.spacing.scroll = ScrollStyle::solid());
+        // Полоса прокрутки видна всегда, когда есть что прокручивать, но не занимает места:
+        // она лежит в правом поле окна. Поэтому поля слева и справа одинаковые и не «прыгают»,
+        // когда полоса появляется.
+        cc.egui_ctx.style_mut(|s| {
+            s.spacing.scroll = ScrollStyle {
+                floating: true,
+                floating_width: 6.0,
+                floating_allocated_width: 0.0,
+                dormant_background_opacity: 1.0,
+                dormant_handle_opacity: 1.0,
+                active_background_opacity: 1.0,
+                active_handle_opacity: 1.0,
+                ..ScrollStyle::solid()
+            }
+        });
 
         let shared = Arc::new(Mutex::new(Snapshot::default()));
         collector::spawn(shared.clone(), cc.egui_ctx.clone());
@@ -165,14 +179,15 @@ impl eframe::App for TempApp {
         }
 
         egui::CentralPanel::default()
-            .frame(Frame::none().fill(BG).inner_margin(Margin { left: SIDE - 1.0, right: 8.0, top: 8.0, bottom: 16.0 }))
+            .frame(Frame::none().fill(BG).inner_margin(Margin { left: SIDE - 1.0, right: SCROLL_EDGE, top: 8.0, bottom: 16.0 }))
             .show(ctx, |ui| match self.view {
                 View::Sensors => {
                     let heights = &mut self.tile_heights;
                     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                        // Отступы: рамки крайних плиток не обрезаются, справа — зазор до полосы прокрутки.
+                        // Рамки крайних плиток не обрезаются; справа поле той же ширины, что слева
+                        // (в нём же лежит полоса прокрутки).
                         Frame::none()
-                            .inner_margin(Margin { left: 1.0, right: 10.0, top: 1.0, bottom: 1.0 })
+                            .inner_margin(Margin { left: 1.0, right: SIDE - SCROLL_EDGE, top: 1.0, bottom: 1.0 })
                             .show(ui, |ui| body(ui, &snap, heights));
                     });
                 }
@@ -393,7 +408,7 @@ fn status_bar(
             if action(ui, "Перезапустить от администратора") && elevation::relaunch_elevated() {
                 ui.ctx().send_viewport_cmd(ViewportCommand::Close);
             }
-            message = ("Нет прав администратора — температуры процессора и дисков недоступны".into(), WARN);
+            message = ("Нет прав администратора — температура процессора недоступна".into(), WARN);
         } else if snap.pawnio_missing {
             match installer.state() {
                 installer::State::Running => {
@@ -457,7 +472,7 @@ fn body(ui: &mut Ui, snap: &Snapshot, heights: &mut HashMap<String, f32>) {
 
     let avail = ui.available_width();
     let cols = (((avail + GAP) / (TILE_MIN_W + GAP)).floor() as usize).max(1);
-    let tile_w = ((avail - GAP * (cols - 1) as f32) / cols as f32).floor();
+    let tile_w = (avail - GAP * (cols - 1) as f32) / cols as f32;
 
     let mut changed = false;
     for row in snap.devices.chunks(cols) {

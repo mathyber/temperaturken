@@ -12,7 +12,7 @@ mod sensors;
 mod theme;
 
 fn main() -> eframe::Result<()> {
-    // Как AIDA64/HWiNFO: сразу просим права администратора (нужны для CPU и дисков).
+    // Как AIDA64/HWiNFO: сразу просим права администратора (нужны для датчиков CPU).
     // Если пользователь откажется в окне UAC — работаем в ограниченном режиме.
     let no_elevate = std::env::args().any(|a| a == elevation::NO_ELEVATE_ARG);
     if !no_elevate && !elevation::is_elevated() && elevation::relaunch_elevated() {
