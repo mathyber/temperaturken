@@ -1,9 +1,10 @@
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{
     self, pos2, vec2, viewport::ResizeDirection, Align, Align2, Button, Color32, CursorIcon,
     Frame, Id, Label, LayerId, Layout, Margin, Mesh, Order, Painter, PointerButton, Pos2, Rect,
-    RichText, Rounding, ScrollArea, Sense, Shape, Stroke, Ui, UiBuilder, ViewportCommand,
+    RichText, Rounding, ScrollArea, Sense, style::ScrollStyle, Shape, Stroke, Ui, UiBuilder, ViewportCommand,
 };
 
 use crate::installer::{self, Installer};
@@ -15,22 +16,28 @@ const TILE_MIN_W: f32 = 300.0;
 const GAP: f32 = 24.0;
 const PAD: f32 = 18.0;
 const SIDE: f32 = 28.0;
-const HEADER_H: f32 = 118.0;
+const HEADER_H: f32 = 136.0;
 /// Ширина зоны у края окна, за которую можно тянуть размер.
 const RESIZE_EDGE: f32 = 6.0;
 
 pub struct TempApp {
     shared: Arc<Mutex<Snapshot>>,
     installer: Installer,
+    /// Естественная (без растяжения) высота каждой плитки с прошлого кадра — по ней
+    /// выравниваем плитки одной строки под самую высокую.
+    tile_heights: HashMap<String, f32>,
 }
 
 impl TempApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         cc.egui_ctx.set_visuals(visuals());
+        // Обычная полоса прокрутки, видна всегда, когда есть что прокручивать
+        // (по умолчанию в egui она "плавающая" и появляется только при наведении).
+        cc.egui_ctx.style_mut(|s| s.spacing.scroll = ScrollStyle::solid());
 
         let shared = Arc::new(Mutex::new(Snapshot::default()));
         collector::spawn(shared.clone(), cc.egui_ctx.clone());
-        Self { shared, installer: Installer::default() }
+        Self { shared, installer: Installer::default(), tile_heights: HashMap::new() }
     }
 }
 
@@ -38,19 +45,26 @@ fn visuals() -> egui::Visuals {
     let mut v = egui::Visuals::dark();
     v.panel_fill = BG;
     v.window_fill = BG;
-    v.extreme_bg_color = BG_RAISED;
+    v.extreme_bg_color = INSET;
     v.override_text_color = Some(TEXT);
-    v.window_rounding = Rounding::ZERO;
-    v.menu_rounding = Rounding::ZERO;
-    for w in [
-        &mut v.widgets.noninteractive,
-        &mut v.widgets.inactive,
-        &mut v.widgets.hovered,
-        &mut v.widgets.active,
-        &mut v.widgets.open,
+    v.window_rounding = Rounding::same(8.0);
+    v.menu_rounding = Rounding::same(6.0);
+
+    let w = &mut v.widgets;
+    for (state, fill) in [
+        (&mut w.inactive, BUTTON),
+        (&mut w.hovered, BUTTON_HOVER),
+        (&mut w.active, BUTTON_ACTIVE),
+        (&mut w.open, BUTTON_HOVER),
     ] {
-        w.rounding = Rounding::ZERO;
+        state.rounding = Rounding::same(6.0);
+        state.bg_fill = fill;
+        state.weak_bg_fill = fill;
+        state.bg_stroke = Stroke::NONE;
+        state.expansion = 0.0;
     }
+    w.noninteractive.rounding = Rounding::same(6.0);
+    w.noninteractive.bg_stroke = Stroke::new(1.0_f32, CARD_BORDER);
     v
 }
 
@@ -64,16 +78,19 @@ impl eframe::App for TempApp {
 
         egui::TopBottomPanel::top("header")
             .exact_height(HEADER_H)
-            .frame(Frame::none().fill(BG).inner_margin(Margin { left: SIDE, right: 12.0, top: 10.0, bottom: 0.0 }))
+            .frame(Frame::none().fill(BG).inner_margin(Margin { left: SIDE, right: 12.0, top: 0.0, bottom: 0.0 }))
             .show_separator_line(false)
             .show(ctx, |ui| header(ui, &snap, &self.installer));
 
         egui::CentralPanel::default()
-            .frame(Frame::none().fill(BG).inner_margin(Margin { left: SIDE - 3.0, right: SIDE - 3.0, top: 8.0, bottom: 16.0 }))
+            .frame(Frame::none().fill(BG).inner_margin(Margin { left: SIDE - 1.0, right: 8.0, top: 8.0, bottom: 16.0 }))
             .show(ctx, |ui| {
+                let heights = &mut self.tile_heights;
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    // Отступ, чтобы толстые рамки крайних плиток не обрезались областью прокрутки.
-                    Frame::none().inner_margin(Margin::same(3.0)).show(ui, |ui| body(ui, &snap));
+                    // Отступы: рамки крайних плиток не обрезаются, справа — зазор до полосы прокрутки.
+                    Frame::none()
+                        .inner_margin(Margin { left: 1.0, right: 10.0, top: 1.0, bottom: 1.0 })
+                        .show(ui, |ui| body(ui, &snap, heights));
                 });
             });
 
@@ -96,22 +113,26 @@ fn header(ui: &mut Ui, snap: &Snapshot, installer: &Installer) {
         toggle_maximized(ui.ctx());
     }
 
+    // Отступ сверху до цифр такой же, как слева (SIDE).
     let painter = ui.painter();
-    max_temperature(painter, rect.left_top(), snap);
+    max_temperature(painter, pos2(rect.left(), rect.top() + SIDE), snap);
     painter.text(
-        pos2(rect.center().x, rect.top() + 18.0),
+        pos2(rect.center().x, rect.top() + 26.0),
         Align2::CENTER_CENTER,
         "TEMPERATURKEN",
         semibold(20.0),
         TEXT,
     );
 
-    window_buttons(ui, rect);
+    window_buttons(ui);
 
-    let bar = Rect::from_min_max(pos2(rect.left() + 196.0, rect.top() + 52.0), pos2(rect.right() - 12.0, rect.top() + 88.0));
+    // Строка состояния — по вертикали по центру блока с цифрой.
+    let bar = Rect::from_min_max(pos2(rect.left() + 196.0, rect.top() + 54.0), pos2(rect.right() - 16.0, rect.top() + 94.0));
     status_bar(ui, bar, snap, installer);
 }
 
+/// Крупная максимальная температура. `origin` — где начинаются сами цифры (верх и левый край
+/// их начертания), чтобы отступы от краёв окна были ровно такими, как заданы.
 fn max_temperature(p: &Painter, origin: Pos2, snap: &Snapshot) {
     let hot = snap.devices.iter().filter_map(Device::hottest).reduce(f32::max);
     let (text, color) = match hot {
@@ -119,19 +140,34 @@ fn max_temperature(p: &Painter, origin: Pos2, snap: &Snapshot) {
         None => ("—".to_string(), MUTED),
     };
 
-    let number = p.layout_no_wrap(text, semibold(64.0), color);
-    let number_rect = Rect::from_min_size(origin + vec2(-3.0, -6.0), number.size());
-    p.galley(number_rect.min, number, color);
-    p.text(
-        pos2(number_rect.right() + 2.0, number_rect.top() + 30.0),
-        Align2::LEFT_TOP,
-        "°C",
-        regular(26.0),
-        color,
-    );
-    for (i, line) in ["максимальная", "температура"].iter().enumerate() {
-        p.text(origin + vec2(1.0, 68.0 + i as f32 * 16.0), Align2::LEFT_TOP, *line, semibold(13.0), MUTED);
+    let number = p.layout_no_wrap(text, semibold(BIG_NUMBER), color);
+    let unit = p.layout_no_wrap("°C".into(), regular(26.0), color);
+
+    // Линия шрифта (baseline) — общая для цифры и "°C".
+    let baseline = origin.y + BIG_NUMBER * DIGIT_HEIGHT;
+    let number_pos = pos2(origin.x - BIG_NUMBER * DIGIT_SIDE_BEARING, baseline - baseline_of(&number));
+    let unit_pos = pos2(number_pos.x + number.size().x + 4.0, baseline - baseline_of(&unit));
+
+    // Во встроенном шрифте нет жирного начертания — утолщаем цифры, рисуя их со сдвигом.
+    for (dx, dy) in BOLD_OFFSETS {
+        p.galley(number_pos + vec2(dx, dy), number.clone(), color);
     }
+    p.galley(unit_pos, unit, color);
+
+    for (i, line) in ["максимальная", "температура"].iter().enumerate() {
+        p.text(pos2(origin.x, baseline + 12.0 + i as f32 * 16.0), Align2::LEFT_TOP, *line, semibold(13.0), MUTED);
+    }
+}
+
+const BIG_NUMBER: f32 = 64.0;
+/// Высота цифр и левый отступ первой цифры в долях размера шрифта (встроенный шрифт egui).
+const DIGIT_HEIGHT: f32 = 0.735;
+const DIGIT_SIDE_BEARING: f32 = 0.06;
+const BOLD_OFFSETS: [(f32, f32); 5] = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (1.0, -0.7), (1.0, 0.7)];
+
+/// Положение линии шрифта первой строки относительно верха galley.
+fn baseline_of(galley: &egui::Galley) -> f32 {
+    galley.rows.first().and_then(|r| r.glyphs.first()).map_or(galley.size().y * 0.8, |g| g.pos.y)
 }
 
 #[derive(Clone, Copy)]
@@ -141,41 +177,49 @@ enum WindowButton {
     Close,
 }
 
-fn window_buttons(ui: &mut Ui, header: Rect) {
-    let size = vec2(40.0, 30.0);
+/// Кнопки окна в стиле Windows 11: 46×32, вплотную к правому верхнему углу, тонкие значки.
+fn window_buttons(ui: &mut Ui) {
+    let screen = ui.ctx().screen_rect();
+    let size = vec2(46.0, 32.0);
     let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
     let buttons = [WindowButton::Close, WindowButton::Maximize, WindowButton::Minimize];
+    let p = ui.painter().with_clip_rect(screen);
 
     for (i, kind) in buttons.into_iter().enumerate() {
-        let right = header.right() - 4.0 - i as f32 * (size.x + 4.0);
-        let rect = Rect::from_min_size(pos2(right - size.x, header.top() - 4.0), size);
+        let right = screen.right() - i as f32 * size.x;
+        let rect = Rect::from_min_size(pos2(right - size.x, screen.top()), size);
         let resp = ui.interact(rect, Id::new(("window-button", i)), Sense::click());
-        let p = ui.painter();
 
-        if resp.hovered() {
-            let fill = if matches!(kind, WindowButton::Close) { CLOSE_HOVER } else { Color32::from_white_alpha(28) };
-            p.rect_filled(rect, 0.0, fill);
-        }
+        let is_close = matches!(kind, WindowButton::Close);
+        let fill = match (is_close, resp.is_pointer_button_down_on(), resp.hovered()) {
+            (true, true, _) => CLOSE_ACTIVE,
+            (true, _, true) => CLOSE_HOVER,
+            (false, true, _) => Color32::from_white_alpha(14),
+            (false, _, true) => Color32::from_white_alpha(24),
+            _ => Color32::TRANSPARENT,
+        };
+        p.rect_filled(rect, 0.0, fill);
 
+        // Значки 10×10 px, линия 1 px — как у системных кнопок.
         let c = rect.center();
-        let s = Stroke::new(3.5_f32, TEXT);
+        let s = Stroke::new(1.0_f32, TEXT);
+        let h = 5.0;
         match kind {
             WindowButton::Minimize => {
-                p.line_segment([pos2(c.x - 10.0, c.y + 3.0), pos2(c.x + 10.0, c.y + 3.0)], Stroke::new(4.5_f32, TEXT));
+                p.line_segment([pos2(c.x - h, c.y), pos2(c.x + h, c.y)], s);
             }
             WindowButton::Maximize if maximized => {
-                p.rect_stroke(Rect::from_center_size(c + vec2(3.0, -3.0), vec2(13.0, 11.0)), 2.0, Stroke::new(2.5_f32, TEXT));
-                let front = Rect::from_center_size(c + vec2(-2.0, 2.0), vec2(13.0, 11.0));
-                p.rect_filled(front, 2.0, if resp.hovered() { Color32::from_rgb(0x1d, 0x1e, 0x48) } else { BG });
-                p.rect_stroke(front, 2.0, Stroke::new(2.5_f32, TEXT));
+                p.rect_stroke(Rect::from_min_size(c + vec2(-h + 2.0, -h), vec2(8.0, 8.0)), 1.5, s);
+                let front = Rect::from_min_size(c + vec2(-h, -h + 2.0), vec2(8.0, 8.0));
+                p.rect_filled(front, 1.5, if resp.hovered() { Color32::from_rgb(0x1b, 0x1c, 0x45) } else { BG });
+                p.rect_stroke(front, 1.5, s);
             }
             WindowButton::Maximize => {
-                p.rect_stroke(Rect::from_center_size(c, vec2(16.0, 13.0)), 3.0, s);
+                p.rect_stroke(Rect::from_center_size(c, vec2(10.0, 10.0)), 1.5, s);
             }
             WindowButton::Close => {
-                let d = 7.0;
-                p.line_segment([c + vec2(-d, -d), c + vec2(d, d)], s);
-                p.line_segment([c + vec2(d, -d), c + vec2(-d, d)], s);
+                p.line_segment([c + vec2(-h, -h), c + vec2(h, h)], s);
+                p.line_segment([c + vec2(h, -h), c + vec2(-h, h)], s);
             }
         }
 
@@ -197,8 +241,8 @@ fn toggle_maximized(ctx: &egui::Context) {
 
 /// Длинная плашка под заголовком: состояние, предупреждения и действия.
 fn status_bar(ui: &mut Ui, rect: Rect, snap: &Snapshot, installer: &Installer) {
-    ui.painter().rect_stroke(rect, 0.0, Stroke::new(BORDER_W, BORDER));
-    let inner = rect.shrink2(vec2(14.0, 4.0));
+    ui.painter().rect(rect, CARD_ROUNDING - 2.0, CARD, Stroke::new(1.0_f32, CARD_BORDER));
+    let inner = rect.shrink2(vec2(14.0, 6.0));
 
     ui.allocate_new_ui(UiBuilder::new().max_rect(inner).layout(Layout::right_to_left(Align::Center)), |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -249,21 +293,15 @@ fn status_bar(ui: &mut Ui, rect: Rect, snap: &Snapshot, installer: &Installer) {
     });
 }
 
-/// Плоская кнопка в стиле рамок интерфейса.
+/// Обычная кнопка; цвета состояний задаются в `visuals()`.
 fn action(ui: &mut Ui, text: &str) -> bool {
-    ui.add(
-        Button::new(RichText::new(text).font(semibold(13.0)).color(TEXT))
-            .fill(Color32::TRANSPARENT)
-            .stroke(Stroke::new(2.0_f32, BORDER))
-            .rounding(Rounding::ZERO)
-            .min_size(vec2(0.0, 24.0)),
-    )
-    .clicked()
+    ui.add(Button::new(RichText::new(text).font(semibold(13.0)).color(TEXT)).min_size(vec2(0.0, 26.0)))
+        .clicked()
 }
 
 // ───────────────────────────── Плитки ─────────────────────────────
 
-fn body(ui: &mut Ui, snap: &Snapshot) {
+fn body(ui: &mut Ui, snap: &Snapshot, heights: &mut HashMap<String, f32>) {
     if !snap.ready {
         return;
     }
@@ -279,23 +317,35 @@ fn body(ui: &mut Ui, snap: &Snapshot) {
     let cols = (((avail + GAP) / (TILE_MIN_W + GAP)).floor() as usize).max(1);
     let tile_w = ((avail - GAP * (cols - 1) as f32) / cols as f32).floor();
 
+    let mut changed = false;
     for row in snap.devices.chunks(cols) {
+        // Все плитки строки тянем до самой высокой (по замерам прошлого кадра).
+        let row_height = row.iter().filter_map(|d| heights.get(&d.id)).copied().fold(0.0, f32::max);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
             for device in row {
-                tile(ui, device, tile_w);
+                let natural = tile(ui, device, tile_w, row_height);
+                let old = heights.insert(device.id.clone(), natural);
+                changed |= old.map_or(true, |h| (h - natural).abs() > 0.5);
             }
         });
         ui.add_space(GAP);
     }
+    // Высота изменилась (новый датчик, другая ширина) — сразу перерисовать, чтобы выровнять строку.
+    if changed {
+        ui.ctx().request_repaint();
+    }
 }
 
-fn tile(ui: &mut Ui, d: &Device, width: f32) {
+/// Рисует плитку не ниже `min_height` (высота содержимого) и возвращает её естественную высоту.
+fn tile(ui: &mut Ui, d: &Device, width: f32, min_height: f32) -> f32 {
     let hot = d.hottest().unwrap_or(0.0);
     let hot_color = temp_color(hot);
 
     Frame::none()
-        .stroke(Stroke::new(BORDER_W, BORDER))
+        .fill(CARD)
+        .stroke(Stroke::new(1.0_f32, CARD_BORDER))
+        .rounding(Rounding::same(CARD_ROUNDING))
         .inner_margin(Margin::same(PAD))
         .show(ui, |ui| {
             ui.vertical(|ui| {
@@ -338,14 +388,25 @@ fn tile(ui: &mut Ui, d: &Device, width: f32) {
                     });
                     bar(ui, s.value, inner_w);
                 }
+
+                // Высота по содержимому — до растяжения под соседей по строке.
+                let natural = ui.min_rect().height();
+                // add_space добавляет перед собой обычный промежуток между элементами — учитываем его.
+                let pad = min_height - natural - ui.spacing().item_spacing.y;
+                if pad > 0.0 {
+                    ui.add_space(pad);
+                }
+                natural
             })
-        });
+            .inner
+        })
+        .inner
 }
 
 fn bar(ui: &mut Ui, value: f32, width: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, 4.0), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, 0.0, TRACK);
+    p.rect_filled(rect, 2.0, TRACK);
     let frac = (value / 105.0).clamp(0.02, 1.0);
     p.rect_filled(Rect::from_min_size(rect.min, vec2(rect.width() * frac, rect.height())), 0.0, temp_color(value));
 }
@@ -353,7 +414,7 @@ fn bar(ui: &mut Ui, value: f32, width: f32) {
 fn sparkline(ui: &mut Ui, history: &[f32], width: f32, color: Color32) {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, 0.0, BG_RAISED);
+    p.rect_filled(rect, 6.0, INSET);
 
     if history.len() < 2 {
         return;
@@ -401,7 +462,7 @@ fn window_outline(ctx: &egui::Context) {
         return;
     }
     let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("window-outline")));
-    painter.rect_stroke(ctx.screen_rect().shrink(0.5), 0.0, Stroke::new(1.0_f32, BORDER.gamma_multiply(0.6)));
+    painter.rect_stroke(ctx.screen_rect().shrink(0.5), 0.0, Stroke::new(1.0_f32, CARD_BORDER));
 }
 
 /// У окна без системной рамки нет краёв для изменения размера — рисуем их сами.

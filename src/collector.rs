@@ -59,6 +59,7 @@ fn run(shared: Arc<Mutex<Snapshot>>, ctx: egui::Context) {
                 }
 
                 Device {
+                    id: raw.id,
                     name: raw.name,
                     kind: raw.kind,
                     source: raw.source,

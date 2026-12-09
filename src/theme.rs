@@ -1,17 +1,22 @@
 use eframe::egui::{Color32, FontId};
 
 pub const BG: Color32 = Color32::from_rgb(0x00, 0x01, 0x2b);
-/// Чуть светлее фона — подложка графиков и полос.
-pub const BG_RAISED: Color32 = Color32::from_rgb(0x08, 0x09, 0x3c);
-pub const BORDER: Color32 = Color32::from_rgb(0x7f, 0x7f, 0x7f);
-pub const TRACK: Color32 = Color32::from_rgb(0x1a, 0x1b, 0x4f);
+/// Карточки (плитки, строка состояния) — чуть светлее фона.
+pub const CARD: Color32 = Color32::from_rgb(0x0b, 0x0c, 0x40);
+pub const CARD_BORDER: Color32 = Color32::from_rgb(0x1e, 0x20, 0x5e);
+/// Подложка графика внутри карточки — темнее карточки.
+pub const INSET: Color32 = Color32::from_rgb(0x05, 0x06, 0x31);
+pub const TRACK: Color32 = Color32::from_rgb(0x1c, 0x1e, 0x58);
+pub const BUTTON: Color32 = Color32::from_rgb(0x24, 0x27, 0x74);
+pub const BUTTON_HOVER: Color32 = Color32::from_rgb(0x30, 0x34, 0x93);
+pub const BUTTON_ACTIVE: Color32 = Color32::from_rgb(0x3b, 0x40, 0xad);
+pub const CARD_ROUNDING: f32 = 12.0;
 pub const TEXT: Color32 = Color32::WHITE;
 pub const TEXT_DIM: Color32 = Color32::from_rgb(0xc4, 0xc5, 0xd8);
 pub const MUTED: Color32 = Color32::from_rgb(0x86, 0x86, 0x96);
 pub const WARN: Color32 = Color32::from_rgb(0xff, 0xb3, 0x47);
 pub const CLOSE_HOVER: Color32 = Color32::from_rgb(0xc4, 0x2b, 0x1c);
-
-pub const BORDER_W: f32 = 4.0;
+pub const CLOSE_ACTIVE: Color32 = Color32::from_rgb(0x94, 0x23, 0x18);
 
 /// Акцентный текст (заголовки, цифры). Отдельного жирного начертания во встроенном шрифте нет.
 pub fn semibold(size: f32) -> FontId {

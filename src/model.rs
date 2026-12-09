@@ -52,6 +52,8 @@ pub struct Sensor {
 
 #[derive(Clone, Debug)]
 pub struct Device {
+    /// Стабильный идентификатор от провайдера (например, `cpu`, `nvml:0`).
+    pub id: String,
     pub name: String,
     pub kind: DeviceKind,
     pub source: &'static str,
