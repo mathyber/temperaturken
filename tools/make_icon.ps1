@@ -1,4 +1,4 @@
-# Генерирует assets/icon.ico (16..256 px) и assets/icon.png (256 px).
+﻿# Генерирует assets/icon.ico (16..256 px) и assets/icon.png (256 px).
 # Каждый размер рисуется векторно, поэтому мелкие иконки остаются чёткими.
 # Запуск: powershell -ExecutionPolicy Bypass -File tools/make_icon.ps1
 
@@ -46,38 +46,40 @@ function New-IconBitmap([int]$s) {
     $tile = New-RoundRect $m $m ($s - 2 * $m) ($s - 2 * $m) ($s * 0.22)
     $bg = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
         (New-Object System.Drawing.PointF 0, 0), (New-Object System.Drawing.PointF 0, $s),
-        [System.Drawing.Color]::FromArgb(255, 0x26, 0x2c, 0x3a), [System.Drawing.Color]::FromArgb(255, 0x10, 0x12, 0x17))
+        [System.Drawing.Color]::FromArgb(255, 0x14, 0x16, 0x5a), [System.Drawing.Color]::FromArgb(255, 0x00, 0x01, 0x2b))
     $g.FillPath($bg, $tile)
     if ($s -ge 32) {
-        $g.DrawPath((New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(255, 0x34, 0x3a, 0x47)), ([float]($s / 128))), $tile)
+        $g.DrawPath((New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(255, 0x2a, 0x2d, 0x7a)), ([float]([Math]::Max(1.0, $s / 96)))), $tile)
     }
 
     $topY = $s * 0.13
     $border = [Math]::Max(1.0, $s * 0.045)
     $gap = if ($s -ge 32) { $s * 0.03 } else { 0.0 }
 
-    # Обводка -> тёмная полость -> столбик
-    $g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 0xe8, 0xea, 0xee))), (New-Thermometer $s 0 $topY))
-    $g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 0x14, 0x17, 0x1d))), (New-Thermometer $s $border $topY))
+    # Обводка (светлый оттенок акцента приложения) -> тёмная полость -> столбик
+    $g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 0xd6, 0xdc, 0xff))), (New-Thermometer $s 0 $topY))
+    $g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 0x05, 0x06, 0x31))), (New-Thermometer $s $border $topY))
 
     $level = $s * 0.34
     $mercury = New-Thermometer $s ($border + $gap) $level
     $hot = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
         (New-Object System.Drawing.PointF 0, ($s * 0.86)), (New-Object System.Drawing.PointF 0, $level),
         [System.Drawing.Color]::Red, [System.Drawing.Color]::Red)
-    $blend = New-Object System.Drawing.Drawing2D.ColorBlend 4
+    # Та же шкала, что у температур в приложении (theme.rs: STOPS), снизу горячо -> сверху холодно
+    $blend = New-Object System.Drawing.Drawing2D.ColorBlend 5
     $blend.Colors = @(
-        [System.Drawing.Color]::FromArgb(255, 0xff, 0x4d, 0x4d),
+        [System.Drawing.Color]::FromArgb(255, 0xf0, 0x1e, 0x32),
         [System.Drawing.Color]::FromArgb(255, 0xff, 0x9f, 0x43),
         [System.Drawing.Color]::FromArgb(255, 0xf5, 0xd5, 0x47),
-        [System.Drawing.Color]::FromArgb(255, 0x3d, 0xdc, 0x97))
-    $blend.Positions = @([float]0, [float]0.35, [float]0.7, [float]1)
+        [System.Drawing.Color]::FromArgb(255, 0x3d, 0xdc, 0x97),
+        [System.Drawing.Color]::FromArgb(255, 0x4c, 0xc9, 0xf0))
+    $blend.Positions = @([float]0, [float]0.3, [float]0.55, [float]0.8, [float]1)
     $hot.InterpolationColors = $blend
     $g.FillPath($hot, $mercury)
 
     # Деления шкалы — только там, где их видно
     if ($s -ge 48) {
-        $tick = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(200, 0xb4, 0xb9, 0xc4)), ([float]($s * 0.03))
+        $tick = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(255, 0x6c, 0x8c, 0xff)), ([float]($s * 0.03))
         $tick.StartCap = 'Round'; $tick.EndCap = 'Round'
         $x0 = $s * 0.5 + $s * 0.12 + $s * 0.07
         foreach ($k in 0..3) {
