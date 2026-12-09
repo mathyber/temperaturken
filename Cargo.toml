@@ -3,6 +3,7 @@ name = "temperaturken"
 version = "0.1.0"
 edition = "2021"
 description = "Компактный монитор температур в стиле плиток"
+license = "MIT"
 
 [dependencies]
 eframe = "0.29"
